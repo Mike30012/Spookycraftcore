@@ -29,38 +29,48 @@ jobs:
             mv tmp_unzip SpookyCraftCore
           fi
 
-      - name: Shadow-Plugin auf passende Version setzen
-        working-directory: SpookyCraftCore
-        run: |
-          sed -i -E \
-            "s/version ['\"]9\.6\.1['\"]/version '8.3.5'/" \
-            build.gradle
-          echo "Verwendete Shadow-Plugin-Konfiguration:"
-          grep -n "8.3.5" build.gradle
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.10.2'
-
-      - name: Build
+      - name: Build-System erkennen und kompilieren
         working-directory: SpookyCraftCore
-        run: gradle shadowJar --no-daemon
+        run: |
+          mkdir -p out
+          if [ -f "pom.xml" ]; then
+            echo "Maven-Projekt erkannt (pom.xml)..."
+            mvn -B clean package -DskipTests
+            JAR=$(find target -maxdepth 1 -name "*.jar" ! -name "original-*" | head -n 1)
+            cp "$JAR" out/SpookyCraftCore.jar
+          elif [ -f "build.gradle" ] || [ -f "build.gradle.kts" ]; then
+            echo "Gradle-Projekt erkannt..."
+            if [ -f "build.gradle" ]; then
+              sed -i -E "s/version ['\"]9\.6\.1['\"]/version '8.3.5'/" build.gradle || true
+            fi
+            if [ -f "gradlew" ]; then
+              chmod +x gradlew
+              ./gradlew shadowJar --no-daemon || ./gradlew build --no-daemon
+            else
+              gradle shadowJar --no-daemon || gradle build --no-daemon
+            fi
+            JAR=$(find build/libs -maxdepth 1 -name "*.jar" ! -name "*-plain.jar" | head -n 1)
+            cp "$JAR" out/SpookyCraftCore.jar
+          else
+            echo "Fehler: Weder pom.xml noch build.gradle gefunden!"
+            exit 1
+          fi
 
       - name: Gebaute Dateien anzeigen
-        run: ls -lah SpookyCraftCore/build/libs/
+        run: ls -lah SpookyCraftCore/out/
 
       - name: JAR-Datei prüfen
-        run: test -f SpookyCraftCore/build/libs/SpookyCraftCore.jar
+        run: test -f SpookyCraftCore/out/SpookyCraftCore.jar
 
       - uses: actions/upload-artifact@v4
         with:
           name: SpookyCraftCore
-          path: SpookyCraftCore/build/libs/SpookyCraftCore.jar
+          path: SpookyCraftCore/out/SpookyCraftCore.jar
           if-no-files-found: error
 
       - name: Release mit JAR veröffentlichen
@@ -68,7 +78,7 @@ jobs:
         with:
           tag_name: latest
           name: SpookyCraftCore (neuester Build)
-          files: SpookyCraftCore/build/libs/SpookyCraftCore.jar
+          files: SpookyCraftCore/out/SpookyCraftCore.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
